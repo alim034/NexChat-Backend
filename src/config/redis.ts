@@ -5,22 +5,35 @@ let redisAvailable = false;
 
 // Create Redis client for general operations
 export const createRedisClient = (): Redis => {
-  const client = new Redis({
-    host: config.redis.host,
-    port: config.redis.port,
-    password: config.redis.password || undefined,
-    retryStrategy: (times) => {
-      if (times > 3) {
-        // Stop retrying after 3 attempts
-        return null;
-      }
-      const delay = Math.min(times * 50, 2000);
-      return delay;
-    },
-    maxRetriesPerRequest: 3,
-    enableReadyCheck: true,
-    lazyConnect: true,
-  });
+  // Use URL if provided, otherwise use host/port/password
+  const client = config.redis.url
+    ? new Redis(config.redis.url, {
+        retryStrategy: (times) => {
+          if (times > 3) {
+            return null;
+          }
+          const delay = Math.min(times * 50, 2000);
+          return delay;
+        },
+        maxRetriesPerRequest: 3,
+        enableReadyCheck: true,
+        lazyConnect: true,
+      })
+    : new Redis({
+        host: config.redis.host,
+        port: config.redis.port,
+        password: config.redis.password || undefined,
+        retryStrategy: (times) => {
+          if (times > 3) {
+            return null;
+          }
+          const delay = Math.min(times * 50, 2000);
+          return delay;
+        },
+        maxRetriesPerRequest: 3,
+        enableReadyCheck: true,
+        lazyConnect: true,
+      });
 
   client.on('connect', () => {
     console.log('🔴 Redis client connecting...');
