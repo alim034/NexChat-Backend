@@ -12,7 +12,7 @@ import {
   NotFoundError,
 } from '../utils/errors.js';
 import { RegisterInput, LoginInput } from '../validators/index.js';
-import { getRedisClient, RedisKeys } from '../config/redis.js';
+import { getRedisClient, RedisKeys, isRedisAvailable } from '../config/redis.js';
 
 export class AuthService {
   /**
@@ -129,13 +129,28 @@ export class AuthService {
 
     const tokens = generateTokenPair(newPayload);
 
-    // Replace old refresh token with new one
-    user.refreshTokens = user.refreshTokens
-      .filter((t) => t !== refreshToken)
-      .concat(tokens.refreshToken)
-      .slice(-5); // Keep only last 5 tokens
+    // Use atomic update to avoid VersionError
+    // Pull the old token and push new one in a single operation
+    await User.findByIdAndUpdate(
+      payload.userId,
+      {
+        $pull: { refreshTokens: refreshToken },
+      },
+      { new: true }
+    );
 
-    await user.save();
+    await User.findByIdAndUpdate(
+      payload.userId,
+      {
+        $push: {
+          refreshTokens: {
+            $each: [tokens.refreshToken],
+            $slice: -5, // Keep only last 5 tokens
+          },
+        },
+      },
+      { new: true }
+    );
 
     return tokens;
   }
@@ -172,6 +187,11 @@ export class AuthService {
    * Update user presence in Redis
    */
   private async updateUserPresence(userId: string, isOnline: boolean): Promise<void> {
+    // Skip Redis operations if Redis is not available
+    if (!isRedisAvailable()) {
+      return;
+    }
+
     try {
       const redis = getRedisClient();
       const presenceKey = RedisKeys.userPresence(userId);

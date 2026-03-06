@@ -2,7 +2,7 @@ import { Types } from 'mongoose';
 import { User } from '../models/index.js';
 import { NotFoundError, ConflictError } from '../utils/errors.js';
 import { UpdateProfileInput } from '../validators/index.js';
-import { getRedisClient, RedisKeys } from '../config/redis.js';
+import { getRedisClient, RedisKeys, isRedisAvailable } from '../config/redis.js';
 
 export class UserService {
   /**
@@ -104,6 +104,20 @@ export class UserService {
    * Get online status of multiple users
    */
   async getOnlineStatus(userIds: string[]): Promise<Map<string, boolean>> {
+    // Skip Redis if not available, fallback to database
+    if (!isRedisAvailable()) {
+      const users = await User.find({
+        _id: { $in: userIds.map((id) => new Types.ObjectId(id)) },
+      }).select('isOnline');
+
+      const statusMap = new Map<string, boolean>();
+      for (const user of users) {
+        statusMap.set(user._id.toString(), user.isOnline);
+      }
+
+      return statusMap;
+    }
+
     try {
       const redis = getRedisClient();
       const statusMap = new Map<string, boolean>();
@@ -137,6 +151,12 @@ export class UserService {
    * Get all online users
    */
   async getOnlineUsers(): Promise<string[]> {
+    // Skip Redis if not available, fallback to database
+    if (!isRedisAvailable()) {
+      const users = await User.find({ isOnline: true }).select('_id');
+      return users.map((u) => u._id.toString());
+    }
+
     try {
       const redis = getRedisClient();
       return await redis.smembers(RedisKeys.onlineUsers);
@@ -163,25 +183,27 @@ export class UserService {
 
     await User.findByIdAndUpdate(userId, { $set: updateData });
 
-    // Update Redis
-    try {
-      const redis = getRedisClient();
-      const presenceKey = RedisKeys.userPresence(userId);
+    // Update Redis only if available
+    if (isRedisAvailable()) {
+      try {
+        const redis = getRedisClient();
+        const presenceKey = RedisKeys.userPresence(userId);
 
-      if (isOnline) {
-        await redis.set(
-          presenceKey,
-          JSON.stringify({ isOnline: true, timestamp: Date.now() }),
-          'EX',
-          3600 // 1 hour expiry
-        );
-        await redis.sadd(RedisKeys.onlineUsers, userId);
-      } else {
-        await redis.del(presenceKey);
-        await redis.srem(RedisKeys.onlineUsers, userId);
+        if (isOnline) {
+          await redis.set(
+            presenceKey,
+            JSON.stringify({ isOnline: true, timestamp: Date.now() }),
+            'EX',
+            3600 // 1 hour expiry
+          );
+          await redis.sadd(RedisKeys.onlineUsers, userId);
+        } else {
+          await redis.del(presenceKey);
+          await redis.srem(RedisKeys.onlineUsers, userId);
+        }
+      } catch (error) {
+        console.error('Redis presence update error:', error);
       }
-    } catch (error) {
-      console.error('Redis presence update error:', error);
     }
   }
 }

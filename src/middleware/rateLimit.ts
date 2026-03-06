@@ -35,7 +35,7 @@ export const globalRateLimiter = createRateLimiter(
 const isDevelopment = config.nodeEnv === 'development';
 export const authRateLimiter = createRateLimiter(
   isDevelopment ? 60 * 1000 : 15 * 60 * 1000, // 1 min dev, 15 min prod
-  isDevelopment ? 100 : 10, // 100 dev, 10 prod
+  isDevelopment ? 1000 : 10, // 1000 dev, 10 prod - very lenient in dev
   'Too many authentication attempts, please try again later'
 );
 
